@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WebRTC P2P 画面共有（4文字コード）</title>
+  <!-- WebRTCを短いIDで直接P2P接続するための標準ライブラリ -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    body { font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 15px; line-height: 1.5; background: #f4f4f9; }
+    .card { background: #fff; padding: 20px; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.1); margin-bottom: 15px; }
+    h2 { font-size: 1.1rem; margin-top: 0; border-bottom: 2px solid #007bff; padding-bottom: 5px; }
+    input { width: 100%; padding: 12px; font-size: 1.5rem; text-align: center; letter-spacing: 0.2em; border: 2px solid #ccc; border-radius: 6px; box-sizing: border-box; margin-bottom: 10px; }
+    button { width: 100%; padding: 12px; font-size: 1rem; font-weight: bold; color: #fff; background: #007bff; border: none; border-radius: 6px; cursor: pointer; }
+    button.recv { background: #28a745; }
+    button:disabled { background: #aaa; }
+    #status { margin-top: 10px; font-weight: bold; color: #d9534f; text-align: center; }
+    video { width: 100%; background: #000; border-radius: 8px; margin-top: 10px; }
+  </style>
+</head>
+<body>
+
+  <video id="video" autoplay playsinline controls></video>
+  <div id="status">待機中...</div>
+
+  <div class="card">
+    <h2>📱 1. iPhone側（画面を送る）</h2>
+    <input type="text" id="sendCode" maxlength="4" placeholder="4文字のコード (例: a1b2)">
+    <button id="btnSend">画面共有を開始して待機</button>
+  </div>
+
+  <div class="card">
+    <h2>💻 2. パソコン側（画面を見る）</h2>
+    <input type="text" id="recvCode" maxlength="4" placeholder="iPhoneと同じ4文字">
+    <button id="btnRecv" class="recv">接続して画面を見る</button>
+  </div>
+
+<script>
+  // 他人とIDが被らないようにするための隠し文字
+  const PREFIX = 'p2p-screen-share-9981-';
+  const statusEl = document.getElementById('status');
+  const videoEl = document.getElementById('video');
+
+  let peer = null;
+
+  function setStatus(text, isOk = false) {
+    statusEl.textContent = text;
+    statusEl.style.color = isOk ? '#28a745' : '#d9534f';
+  }
+
+  // ① iPhone側：指定した4文字のIDで待機し、PCから呼ばれたら画面を送る
+  document.getElementById('btnSend').onclick = async () => {
+    const code = document.getElementById('sendCode').value.trim();
+    if (!code) return alert('4文字以内のコードを入力してください');
+
+    try {
+      setStatus('画面共有の許可を待っています...');
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+
+      setStatus('P2P待機IDを登録中...');
+      peer = new Peer(PREFIX + code);
+
+      peer.on('open', () => {
+        setStatus(`🟢 準備完了！パソコン側で「${code}」を入力して接続してください`, true);
+        document.getElementById('btnSend').disabled = true;
+      });
+
+      // パソコン側から接続リクエストが来たら映像ストリームを返す
+      peer.on('call', (call) => {
+        setStatus('🟢 パソコンとP2P接続完了！映像を送信中...', true);
+        call.answer(stream);
+      });
+
+      peer.on('error', (err) => {
+        setStatus('エラー: ' + err.type + ' (別の4文字を試してください)');
+      });
+
+    } catch (err) {
+      setStatus('画面共有がキャンセルされました: ' + err.message);
+    }
+  };
+
+  // ② パソコン側：iPhone側の4文字IDに直接コールして映像を受け取る
+  document.getElementById('btnRecv').onclick = () => {
+    const code = document.getElementById('recvCode').value.trim();
+    if (!code) return alert('iPhoneと同じコードを入力してください');
+
+    setStatus('パソコン側のP2P準備中...');
+    peer = new Peer(); // PC側はランダムIDでOK
+
+    peer.on('open', () => {
+      setStatus(`「${code}」のiPhoneを呼び出し中...`);
+      
+      // PeerJSの仕様上、受信側からも空のストリーム（ダミー）を渡してcallする必要がある
+      const canvas = document.createElement('canvas');
+      const dummyStream = canvas.captureStream();
+      
+      const call = peer.call(PREFIX + code, dummyStream);
+
+      call.on('stream', (remoteStream) => {
+        setStatus('🟢 P2P接続成功！iPhoneの画面を表示中', true);
+        videoEl.srcObject = remoteStream;
+      });
+
+      call.on('error', (err) => {
+        setStatus('通話エラー: ' + err.message);
+      });
+    });
+
+    peer.on('error', (err) => {
+      setStatus('接続エラー: ' + err.type + ' (iPhone側が先に待機しているか確認してください)');
+    });
+  };
+</script>
+</body>
+</html>
